@@ -164,5 +164,70 @@ This document summarizes the system architecture and component boundaries establ
      - State-based Awareness protocol relaying collaborator presence, user identities, and live cursor coordinates across connected peers.
      - Strict room boundary isolation ensuring mutations in one board never leak to another.
    - **Authentication Boundary**:
-     - Test-only authentication hook with token rejection for testing boundaries, preparing for Phase 7 production JWT collaboration token verification.
+     - Initial test-only authentication hook with token rejection for testing boundaries, preparing for Phase 7 production JWT collaboration token verification.
+
+8. **Phase 7 (Collaboration Token and WebSocket Authorization)**
+   - **FastAPI Token Issuance Endpoint**:
+     - `POST /api/boards/{board_id}/collaboration-token`: Checks caller authentication and active board membership via `get_board_membership`.
+     - Issues short-lived board-scoped JWT credentials signed with `COLLABORATION_SECRET` (`HS256`).
+     - Required claims: `sub` (user UUID), `board_id` (board UUID), `role` (`owner`, `editor`, or `viewer`), `iss` (`whiteboard-api`), `aud` (`whiteboard-collaboration`), `iat`, `exp`.
+     - Non-members, removed members, unauthenticated callers, and soft-deleted boards are strictly rejected (401/403/404).
+   - **WebSocket Origin Validation (`onUpgrade` & `onConnect`)**:
+     - Enforces allowed origins (`allowedOrigins` / `CORS_ORIGINS`) during the HTTP Upgrade handshake before the WebSocket connection is established.
+     - Rejecting unauthorized browser origins protects against Cross-Site WebSocket Hijacking (CSWSH).
+   - **Hocuspocus Production Authentication Boundary (`onAuthenticate`)**:
+     - Cryptographic signature, issuer, audience, and expiration verification via `jsonwebtoken`.
+     - Strict document scope matching: verifies `token.board_id` matches document room `board:{boardId}`. Tokens issued for one board cannot open another.
+     - Never trusts roles from query parameters or client payloads—strictly bound to verified JWT claims.
+   - **Server-Side Viewer Read-Only Access Enforcement**:
+     - When `token.role === 'viewer'`, sets `data.connection.readOnly = true`.
+     - Hocuspocus automatically allows viewer connection, synchronization of canvas state, and Awareness presence (cursors/avatars), while server-side rejecting any CRDT document mutations attempted by the viewer.
+
+9. **Phase 8 (Yjs Schema and Durable Postgres Persistence)**
+   - **Canonical Whiteboard Schema (`apps/collaboration/src/schema.ts`)**:
+     - Shared CRDT collections: `objects` (Y.Map keyed by stable ID), `settings` (Y.Map for canvas settings), `layers` (Y.Array for z-order rendering), `meta` (Y.Map for schema version).
+     - Discriminated union canvas models: `TextCanvasObject`, `ShapeCanvasObject`, `StickerCanvasObject`, `ImageCanvasObject`.
+     - Granular mutation helpers (`addCanvasObject`, `updateCanvasObject`, `removeCanvasObject`, `reorderLayers`) enabling property-level conflict-free merging.
+   - **Durable PostgreSQL Persistence Engine (`apps/collaboration/src/persistence.ts`)**:
+     - `board_documents`: Stores compressed binary document snapshots, state vectors, and coverage versions (`snapshot_version`).
+     - `board_updates`: Append-only incremental update log with strict monotonic sequence numbering (`UNIQUE(board_id, sequence)`).
+     - Load strategy: Reconstructs state by replaying snapshot, then ordered updates with `sequence > snapshot_version`.
+     - Atomic compaction: Merges updates into a new snapshot and prunes covered update rows in a single ACID transaction (`BEGIN` ... `COMMIT`).
+     - Per-board promise serialization queue preventing write-compaction race conditions.
+
+10. **Phase 9 (Frontend Foundation and Auth UX)**
+   - **Application Shell & Monorepo Presentation Layer (`apps/web`)**:
+     - Built with React 18, TypeScript, Vite, and Tailwind CSS.
+     - Custom history-based router supporting parameterized routes (`/boards/:boardId`), search params, and programmatic navigation without external routing bloat.
+   - **Authentication State & Secure Session Management (`src/context/AuthContext.tsx`)**:
+     - Keeps short-lived access token strictly in memory; never exposes tokens to `localStorage`.
+     - Automatically bootstraps user session on page load using HTTP-only rotating refresh cookie via `POST /api/auth/refresh`.
+     - Automatic 401 silent token refresh interceptor in `apiClient`.
+   - **Auth Pages & User Flows (`src/pages`)**:
+     - `LoginPage`: Email/password authentication, Google OIDC redirect button, links to registration and password recovery.
+     - `SignupPage`: Form validation (display name, email, 8+ character password, confirmation).
+     - `GoogleCallbackPage`: Extracts `code` and `state` parameters from OAuth redirect and completes backend exchange.
+     - `VerifyEmailPage`: Token submission and verification feedback.
+     - `ForgotPasswordPage` & `ResetPasswordPage`: Password recovery workflow.
+   - **Protected Board Dashboard (`src/pages/DashboardPage.tsx`)**:
+     - Searchable grid of user whiteboards with real-time create and delete operations.
+     - Protected routes redirecting unauthenticated visitors to `/login`.
+     - `BoardViewPlaceholderPage`: Verifies board access, lists active members, and obtains short-lived collaboration tokens from FastAPI before Phase 10 canvas rendering.
+
+11. **Phase 10 (Frontend Canvas Foundation)**
+   - **Canvas Coordinate Space & Transformations (`apps/web/src/canvas/coordinates.ts`)**:
+     - `screenToCanvas` and `canvasToScreen` world coordinate conversions.
+     - Viewport pan offset (`x, y`) and zoom scale (`scale` clamped between 0.1x and 5.0x).
+     - Focal-point cursor zoom (`calculateZoomAtPoint`) keeping the canvas point directly under the pointer stable during zoom.
+     - Marquee drag normalization and axis-aligned bounding box intersection testing (`rectsIntersect`).
+   - **Discriminated Union Models & State Management (`apps/web/src/canvas/useCanvasState.ts`)**:
+     - Strongly typed canvas models (`TextCanvasObject`, `ShapeCanvasObject`, `StickerCanvasObject`, `ImageCanvasObject`).
+     - Mirror canonical Yjs document schema (Phase 8) so local in-memory adapter is 1:1 replaceable by Yjs synchronization in Phase 12.
+     - Pure state operations for create, update, batch update, remove, duplicate, and z-index reordering (`bringToFront`, `sendToBack`, `bringForward`, `sendBackward`).
+   - **React-Konva Stage & Node Rendering (`apps/web/src/canvas/components/`)**:
+     - `CanvasRenderer`: Konva `Stage` and `Layer` handling viewport pan/zoom, infinite grid rendering, and background color.
+     - `Transformer`: Multi-node selection transformer enabling drag, resize, and rotation handles.
+     - `Marquee Selection`: Dragging across empty canvas selects all intersecting objects.
+     - Node primitives: `TextNode` (text with inline editing), `ShapeNode` (rectangles, circles, stars, lines, arrows), and `MediaNode` (stickers, images).
+     - `CanvasToolbar`: Tool switcher (Select, Pan, Shapes, Text, Media), color/stroke/font controls, layer ordering, and zoom reset.
 

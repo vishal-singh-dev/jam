@@ -43,10 +43,15 @@ class Settings(BaseSettings):
         description="Allowed origins for Cross-Origin Resource Sharing",
     )
 
-    # Future integration settings (Phase 2+)
+    # Database Settings (Phase 2+)
     database_url: str | None = Field(default=None, description="PostgreSQL connection string")
+
+    # Collaboration Service Settings (Phase 6 / Phase 7)
     collaboration_secret: str | None = Field(
         default=None, description="Secret key for collaboration token issuance"
+    )
+    collaboration_token_expire_minutes: int = Field(
+        default=60, description="Expiration time for collaboration JWT tokens in minutes"
     )
 
     # Authentication & Session Settings (Phase 3)
@@ -171,6 +176,11 @@ class Settings(BaseSettings):
         if self.aws_endpoint_url_s3:
             return "jam-objects"
         return self.r2_bucket_name
+
+    @property
+    def collaboration_jwt_secret(self) -> str:
+        """Resolve collaboration JWT secret, falling back to secret_key."""
+        return self.collaboration_secret or self.secret_key
 
     @field_validator("cors_origins", mode="before")
     @classmethod

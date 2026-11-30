@@ -104,12 +104,30 @@ async def test_full_flow(api_base_url: str | None = None, collab_ws_url: str | N
         print(f"       -> Title: '{board_data['title']}', Owner ID: '{board_data['owner_id']}'")
 
     # -------------------------------------------------------------
-    # STEP 4: Opening a WebSocket Connection
+    # STEP 4: Requesting Collaboration Token (Phase 7)
+    # -------------------------------------------------------------
+    print(f"\n[Step 4] Requesting WebSocket collaboration token for board '{board_id}'...")
+    async with httpx.AsyncClient(base_url=api_url, timeout=10.0) as client:
+        token_res = await client.post(
+            f"/api/boards/{board_id}/collaboration-token",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        print(f"       -> Status Code: {token_res.status_code}")
+        if token_res.status_code != 200:
+            print(f"       -> Error: {token_res.text}")
+            sys.exit(1)
+        token_data = token_res.json()
+        collab_jwt = token_data["token"]
+        print(f"       -> [SUCCESS] Issued collaboration token for role '{token_data['role']}'")
+        print(f"       -> Token: {collab_jwt[:28]}... (expires in {token_data['expires_in']}s)")
+
+    # -------------------------------------------------------------
+    # STEP 5: Opening a WebSocket Connection
     # -------------------------------------------------------------
     ws_host_port = collab_ws_url or "ws://127.0.0.1:1234"
     document_name = f"board:{board_id}"
     ws_target = f"{ws_host_port}/{document_name}"
-    print(f"\n[Step 4] Opening WebSocket to collaboration server at {ws_target}...")
+    print(f"\n[Step 5] Opening WebSocket to collaboration server at {ws_target}...")
 
     server_proc = None
 

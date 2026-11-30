@@ -35,10 +35,11 @@ describe('Phase 6: Hocuspocus Collaboration Server Foundation', () => {
   let httpUrl: string;
 
   beforeAll(async () => {
-    // Start collaboration server on dynamic ephemeral port
+    // Start collaboration server on dynamic ephemeral port (with Phase 6 test mode enabled)
     server = new CollaborationServer({
       config: { port: 0, environment: 'testing' },
       quiet: true,
+      allowAnonymous: true,
     });
     await server.start();
     port = server.getPort();

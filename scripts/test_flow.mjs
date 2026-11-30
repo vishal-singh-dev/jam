@@ -85,10 +85,26 @@ async function main() {
   console.log(`       -> [SUCCESS] Board created! ID: ${boardId}`);
   console.log(`       -> Title: '${boardData.title}', Owner ID: '${boardData.owner_id}'`);
 
-  // 4. Open WebSocket connection to collaboration server
+  // 4. Request WebSocket collaboration token (Phase 7)
+  console.log(`\n[Step 4] Requesting WebSocket collaboration token for board '${boardId}'...`);
+  const tokenRes = await fetch(`${API_BASE}/api/boards/${boardId}/collaboration-token`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const tokenData = await tokenRes.json();
+  console.log(`       -> Status Code: ${tokenRes.status}`);
+  if (tokenRes.status !== 200) {
+    console.error(`       -> Error:`, tokenData);
+    process.exit(1);
+  }
+  const collabToken = tokenData.token;
+  console.log(`       -> [SUCCESS] Issued collaboration token for role '${tokenData.role}'`);
+  console.log(`       -> Token: ${collabToken.slice(0, 28)}... (expires in ${tokenData.expires_in}s)`);
+
+  // 5. Open WebSocket connection to collaboration server
   const docName = `board:${boardId}`;
   const wsUrl = `${COLLAB_WS}/${docName}`;
-  console.log(`\n[Step 4] Opening WebSocket to collaboration server at ${wsUrl}...`);
+  console.log(`\n[Step 5] Opening WebSocket to collaboration server at ${wsUrl}...`);
 
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);

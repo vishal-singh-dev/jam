@@ -143,6 +143,23 @@ The collaboration server will listen at:
 - **WebSocket URL**: `ws://localhost:1234/board:{boardId}`
 - **Health check**: [http://localhost:1234/health](http://localhost:1234/health)
 
+### 4. Start the Frontend Web Application
+
+From the repository root:
+
+```bash
+# Using npm
+npm run dev:web
+
+# Or inside apps/web:
+cd apps/web
+npm run dev
+```
+
+The React + Vite application will be available at:
+- **Web App URL**: [http://localhost:5173](http://localhost:5173)
+- **Features**: User registration, login, Google OIDC authentication, password reset, session refresh, and the protected whiteboard dashboard.
+
 ---
 
 ## Interactive Swagger UI (`/docs`)
@@ -250,22 +267,24 @@ curl -X POST http://localhost:8000/api/boards \
 ```
 *Note the returned `"id"` (e.g. `25f2095c-3d5f-441b-8ff9-4acd11f7673c`).*
 
-#### 4. Open a WebSocket Connection to the Collaboration Server
+#### 4. Obtain Board-Scoped WebSocket Collaboration Token (Phase 7)
+
+```bash
+curl -X POST http://localhost:8000/api/boards/<BOARD_ID>/collaboration-token \
+  -H "Authorization: Bearer <YOUR_ACCESS_TOKEN>"
+```
+*Save the returned `"token"` (short-lived JWT scoped to user identity, board, and role).*
+
+#### 5. Open an Authenticated WebSocket Connection to the Collaboration Server
 
 Using any WebSocket CLI (such as `wscat`):
 
 ```bash
-# Install wscat if not already available:
-# npm install -g wscat
-
-wscat -c "ws://localhost:1234/board:25f2095c-3d5f-441b-8ff9-4acd11f7673c"
+# Connect passing the collaboration token
+wscat -c "ws://localhost:1234/board:<BOARD_ID>?token=<COLLABORATION_TOKEN>"
 ```
 
-Or test using a quick Node.js one-liner:
-
-```bash
-node -e "const ws = new (require('ws'))('ws://localhost:1234/board:test-board'); ws.on('open', () => { console.log('WebSocket Connected Successfully!'); ws.close(); });"
-```
+Or connect via Hocuspocus client / Node.js passing the token in authentication handshake.
 
 ---
 
