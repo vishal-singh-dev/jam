@@ -20,13 +20,14 @@ def get_storage(
     global _mock_storage, _r2_storage
 
     # If test environment or placeholder credentials, use MockStorageProvider
+    access_key = settings.storage_access_key_id
     if (
         settings.environment == "testing"
-        or not settings.r2_access_key_id
-        or settings.r2_access_key_id == "placeholder-access-key-id"
+        or not access_key
+        or access_key in ("placeholder-access-key-id", "dummy-access-key")
     ):
         if _mock_storage is None:
-            _mock_storage = MockStorageProvider(bucket_name=settings.r2_bucket_name)
+            _mock_storage = MockStorageProvider(bucket_name=settings.storage_bucket_name)
         return _mock_storage
 
     if _r2_storage is None:

@@ -2,17 +2,20 @@
 
 import json
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_repo_root_env = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and .env file."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(_repo_root_env, ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -120,6 +123,54 @@ class Settings(BaseSettings):
         default=15 * 1024 * 1024,
         description="Max size for GIF uploads (15 MB)",
     )
+
+    # AWS / Neon S3 Object Storage Settings
+    aws_endpoint_url_s3: str | None = Field(
+        default=None, description="AWS / Neon S3 storage endpoint URL"
+    )
+    aws_access_key_id: str | None = Field(default=None, description="AWS / Neon S3 Access Key ID")
+    aws_secret_access_key: str | None = Field(
+        default=None, description="AWS / Neon S3 Secret Access Key"
+    )
+    aws_region: str | None = Field(default=None, description="AWS / Neon S3 Region")
+    aws_bucket_name: str | None = Field(
+        default=None, description="AWS / Neon S3 bucket name override"
+    )
+
+    @property
+    def storage_endpoint_url(self) -> str | None:
+        """Resolve S3-compatible endpoint (Neon or Cloudflare R2)."""
+        if self.aws_endpoint_url_s3:
+            return self.aws_endpoint_url_s3
+        if self.r2_endpoint_url:
+            return self.r2_endpoint_url
+        if self.r2_account_id:
+            return f"https://{self.r2_account_id}.r2.cloudflarestorage.com"
+        return None
+
+    @property
+    def storage_access_key_id(self) -> str | None:
+        """Resolve storage access key ID (Neon/AWS or R2)."""
+        return self.aws_access_key_id or self.r2_access_key_id
+
+    @property
+    def storage_secret_access_key(self) -> str | None:
+        """Resolve storage secret access key (Neon/AWS or R2)."""
+        return self.aws_secret_access_key or self.r2_secret_access_key
+
+    @property
+    def storage_region(self) -> str:
+        """Resolve S3 region."""
+        return self.aws_region or "auto"
+
+    @property
+    def storage_bucket_name(self) -> str:
+        """Resolve storage bucket name (Neon/AWS or R2)."""
+        if self.aws_bucket_name:
+            return self.aws_bucket_name
+        if self.aws_endpoint_url_s3:
+            return "jam-objects"
+        return self.r2_bucket_name
 
     @field_validator("cors_origins", mode="before")
     @classmethod

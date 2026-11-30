@@ -14,23 +14,24 @@ logger = logging.getLogger("api.storage.r2")
 
 
 class CloudflareR2Storage(StorageProvider):
-    """S3-compatible storage adapter for Cloudflare R2."""
+    """S3-compatible storage adapter for Cloudflare R2 and Neon Object Storage."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.bucket = settings.r2_bucket_name
+        self.bucket = settings.storage_bucket_name
         self.public_url = settings.r2_public_url
 
-        endpoint = settings.r2_endpoint_url
-        if not endpoint and settings.r2_account_id:
-            endpoint = f"https://{settings.r2_account_id}.r2.cloudflarestorage.com"
+        endpoint = settings.storage_endpoint_url
+        access_key = settings.storage_access_key_id or "dummy-access-key"
+        secret_key = settings.storage_secret_access_key or "dummy-secret-key"
+        region = settings.storage_region
 
         self.client: Any = boto3.client(
             "s3",
             endpoint_url=endpoint,
-            aws_access_key_id=settings.r2_access_key_id or "dummy-access-key",
-            aws_secret_access_key=settings.r2_secret_access_key or "dummy-secret-key",
-            region_name="auto",
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            region_name=region,
             config=Config(signature_version="s3v4"),
         )
 

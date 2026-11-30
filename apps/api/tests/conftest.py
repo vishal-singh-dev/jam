@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from src.config import Settings
-from src.db.session import get_db
+from src.config import Settings, get_settings
+from src.db.session import get_db, normalize_database_url
 from src.main import create_app
 
 
@@ -24,12 +24,17 @@ class SampleValidationBody(BaseModel):
 @pytest.fixture
 def test_settings() -> Settings:
     """Provide isolated application settings for testing."""
+    root_settings = get_settings()
+    db_url = (
+        root_settings.database_url
+        or "postgresql+asyncpg://postgres:postgres@localhost:5432/whiteboard_db"
+    )
     return Settings(
         environment="testing",
         api_version="0.1.0-test",
         cors_origins=["http://localhost:5173", "http://testserver"],
         secret_key="test-secret-key-for-unit-and-integration-tests",
-        database_url="postgresql+asyncpg://postgres:postgres@localhost:5432/whiteboard_db",
+        database_url=db_url,
         debug=False,
     )
 
@@ -39,7 +44,8 @@ def test_app(test_settings: Settings) -> FastAPI:
     """Create a test FastAPI instance with helper test endpoints for error testing."""
     app = create_app(settings=test_settings)
 
-    test_engine = create_async_engine(test_settings.database_url, poolclass=NullPool)
+    db_url = normalize_database_url(test_settings.database_url)
+    test_engine = create_async_engine(db_url, poolclass=NullPool)
     test_session_factory = async_sessionmaker(
         test_engine, expire_on_commit=False, class_=AsyncSession
     )

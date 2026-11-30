@@ -1,5 +1,6 @@
 """Database engine and asynchronous session factory management."""
 
+import urllib.parse
 from collections.abc import AsyncIterator
 from functools import lru_cache
 
@@ -14,6 +15,32 @@ from sqlalchemy.pool import NullPool
 from src.config import get_settings
 
 
+def normalize_database_url(url: str) -> str:
+    """Normalize database connection string for asyncpg and cloud providers like Neon."""
+    if not url:
+        return url
+
+    # Ensure asyncpg dialect prefix
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+
+    # Convert libpq SSL query params to asyncpg-compatible params
+    parsed = urllib.parse.urlparse(url)
+    if parsed.query:
+        query_params = urllib.parse.parse_qs(parsed.query)
+        if "sslmode" in query_params:
+            ssl_val = query_params.pop("sslmode")[0]
+            if ssl_val in ("require", "verify-ca", "verify-full"):
+                query_params["ssl"] = ["require"]
+        query_params.pop("channel_binding", None)
+        new_query = urllib.parse.urlencode(query_params, doseq=True)
+        url = urllib.parse.urlunparse(parsed._replace(query=new_query))
+
+    return url
+
+
 @lru_cache
 def get_engine(database_url: str | None = None) -> AsyncEngine:
     """Create and cache the async SQLAlchemy engine."""
@@ -21,9 +48,7 @@ def get_engine(database_url: str | None = None) -> AsyncEngine:
     if not url:
         raise ValueError("DATABASE_URL is not configured in settings or environment.")
 
-    # Normalize url driver scheme if needed
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    url = normalize_database_url(url)
 
     is_testing = get_settings().environment == "testing"
     if is_testing:

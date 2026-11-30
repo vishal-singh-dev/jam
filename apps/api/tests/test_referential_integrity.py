@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from src.authorization.exceptions import LastOwnerProtectionError
 from src.authorization.roles import BoardRole
+from src.config import get_settings
 from src.db.invariants import (
     create_board_with_owner_tx,
     remove_or_demote_member_tx,
     transfer_board_ownership_tx,
 )
+from src.db.session import normalize_database_url
 from src.models.asset import Asset, BoardAsset
 from src.models.auth import (
     AuthIdentity,
@@ -27,13 +29,16 @@ from src.models.board import (
 )
 from src.models.user import User
 
-DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5432/whiteboard_db"
-
 
 @pytest.fixture
 async def session() -> AsyncSession:
     """Provide an isolated async session for database integrity tests."""
-    engine = create_async_engine(DATABASE_URL, echo=False)
+    raw_url = (
+        get_settings().database_url
+        or "postgresql+asyncpg://postgres:postgres@localhost:5432/whiteboard_db"
+    )
+    db_url = normalize_database_url(raw_url)
+    engine = create_async_engine(db_url, echo=False)
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     async with session_factory() as sess:
         yield sess

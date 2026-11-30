@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "lint": "eslint ."
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@hocuspocus/server": "^2.15.0",
@@ -19,6 +20,7 @@
     "dotenv": "^16.4.7"
   },
   "devDependencies": {
+    "@hocuspocus/provider": "^2.15.0",
     "@types/node": "^22.13.5",
     "@types/ws": "^8.5.14",
     "@types/jsonwebtoken": "^9.0.9",

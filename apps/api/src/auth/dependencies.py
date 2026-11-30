@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import Cookie, Depends, Header, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,8 +13,11 @@ from src.config import Settings, get_settings
 from src.db.session import get_db
 from src.models.user import User
 
+http_bearer_scheme = HTTPBearer(auto_error=False, description="Enter JWT bearer token")
+
 
 async def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(http_bearer_scheme)] = None,
     authorization: Annotated[str | None, Header(description="Bearer <token>")] = None,
     access_token_cookie: Annotated[str | None, Cookie(alias="access_token")] = None,
     session: Annotated[AsyncSession, Depends(get_db)] = None,
@@ -22,7 +26,9 @@ async def get_current_user(
     """Resolve and validate the authenticated user from bearer token or cookie."""
     token: str | None = None
 
-    if authorization and authorization.lower().startswith("bearer "):
+    if credentials and credentials.credentials:
+        token = credentials.credentials.strip()
+    elif authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
     elif access_token_cookie:
         token = access_token_cookie

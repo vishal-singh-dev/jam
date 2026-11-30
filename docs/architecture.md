@@ -147,3 +147,22 @@ This document summarizes the system architecture and component boundaries establ
      - `DELETE /api/assets/{asset_id}`: Safely delete asset from storage and database.
      - `POST /api/boards/{board_id}/assets`: Associate asset with a board (requires `ATTACH_ASSETS` permission).
      - `GET /api/boards/{board_id}/assets`: List all assets attached to a board.
+
+7. **Phase 6 (Hocuspocus Service Foundation)**
+   - **Service Architecture (`apps/collaboration`)**:
+     - Dedicated, standalone Node.js and TypeScript microservice using `@hocuspocus/server` and `yjs`.
+     - Environment configuration via [apps/collaboration/src/config.ts](file:///C:/Users/Vishal/JAM/apps/collaboration/src/config.ts) (`COLLABORATION_HOST`, `COLLABORATION_PORT`, `COLLABORATION_SECRET`, `LOG_LEVEL`).
+     - Structured JSON logging via [apps/collaboration/src/logger.ts](file:///C:/Users/Vishal/JAM/apps/collaboration/src/logger.ts) for connection lifecycles, document access, and error diagnostics.
+   - **Document Namespace & Invariant Enforcement**:
+     - Strict server-controlled document naming pattern: `board:{boardId}` (`^board:[a-zA-Z0-9_-]+$`).
+     - Malformed or path-traversing document names are rejected at both connection and authentication hooks.
+   - **Service Probes & Lifecycle**:
+     - Native HTTP endpoints `/health` and `/ready` handled via `onRequest` hook returning server status, uptime, and active document/connection counts.
+     - Graceful termination on `SIGINT` and `SIGTERM` signals via `CollaborationServer.stop()`.
+   - **Real-Time Synchronization & Awareness Relay**:
+     - CRDT document synchronization with Yjs document multiplexing.
+     - State-based Awareness protocol relaying collaborator presence, user identities, and live cursor coordinates across connected peers.
+     - Strict room boundary isolation ensuring mutations in one board never leak to another.
+   - **Authentication Boundary**:
+     - Test-only authentication hook with token rejection for testing boundaries, preparing for Phase 7 production JWT collaboration token verification.
+

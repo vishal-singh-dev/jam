@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 from src.config import Settings, get_settings
 from src.constants import API_V1_PREFIX, HEADER_REQUEST_ID
@@ -89,6 +90,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_v1_router.include_router(collaboration_router)
 
     app.include_router(api_v1_router)
+
+    @app.get("/", include_in_schema=False)
+    async def root_redirect() -> RedirectResponse:
+        """Redirect root path to interactive Swagger documentation."""
+        return RedirectResponse(url="/docs")
 
     return app
 

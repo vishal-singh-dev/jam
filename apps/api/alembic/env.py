@@ -11,6 +11,7 @@ import src.models  # noqa: F401
 from alembic import context
 from src.config import get_settings
 from src.db.base import Base
+from src.db.session import normalize_database_url
 
 config = context.config
 
@@ -26,9 +27,7 @@ def get_database_url() -> str:
         get_settings().database_url
         or "postgresql+asyncpg://postgres:postgres@localhost:5432/whiteboard_db"
     )
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    return url
+    return normalize_database_url(url)
 
 
 def run_migrations_offline() -> None:
