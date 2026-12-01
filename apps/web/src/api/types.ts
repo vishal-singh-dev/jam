@@ -59,13 +59,17 @@ export interface BoardListResponse {
   pages: number;
 }
 
+export interface BoardMemberListResponse {
+  items: BoardMember[];
+  total: number;
+}
+
 export interface CollaborationTokenResponse {
-  collaboration_token: string;
+  token: string;
   token_type: string;
   expires_in: number;
   board_id: string;
   role: BoardRole;
-  user_id: string;
 }
 
 export interface MessageResponse {

@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   CanvasObject,
   CanvasSettings,
   CanvasTool,
+  DrawCanvasObject,
   LayerAction,
   ShapeCanvasObject,
   TextCanvasObject,
@@ -22,6 +23,17 @@ export interface CanvasToolbarProps {
   onSetSettings: (patch: Partial<CanvasSettings>) => void;
   onSetViewport: (patch: Partial<ViewportState>) => void;
   onDuplicateSelected: () => void;
+  onUploadFile?: (file: File, category: 'image' | 'sticker' | 'background') => Promise<void>;
+  isUploading?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  drawColor?: string;
+  drawStrokeWidth?: number;
+  onSetDrawColor?: (color: string) => void;
+  onSetDrawStrokeWidth?: (width: number) => void;
+  onOpenAssetLibrary?: () => void;
 }
 
 const PRESET_COLORS = [
@@ -56,7 +68,22 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   onSetSettings,
   onSetViewport,
   onDuplicateSelected,
+  onUploadFile,
+  isUploading = false,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
+  drawColor = '#111827',
+  drawStrokeWidth = 4,
+  onSetDrawColor,
+  onSetDrawStrokeWidth,
+  onOpenAssetLibrary,
 }) => {
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const stickerInputRef = useRef<HTMLInputElement>(null);
+  const bgInputRef = useRef<HTMLInputElement>(null);
+
   const selectedObject = selectedIds.length === 1 ? objects[selectedIds[0]] : null;
 
   const handleZoomIn = () => {
@@ -71,8 +98,43 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
     onSetViewport({ x: 0, y: 0, scale: 1.0 });
   };
 
+  const handleFileInputChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    category: 'image' | 'sticker' | 'background'
+  ) => {
+    const file = e.target.files?.[0];
+    if (file && onUploadFile) {
+      onUploadFile(file, category);
+    }
+    // Reset file input value so re-uploading the same file triggers change
+    e.target.value = '';
+  };
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-white border-b border-gray-200 shadow-sm z-30">
+      {/* Hidden File Inputs for Direct R2 Uploads */}
+      <input
+        type="file"
+        ref={imageInputRef}
+        onChange={(e) => handleFileInputChange(e, 'image')}
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={stickerInputRef}
+        onChange={(e) => handleFileInputChange(e, 'sticker')}
+        accept="image/png,image/webp,image/gif"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={bgInputRef}
+        onChange={(e) => handleFileInputChange(e, 'background')}
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+      />
+
       {/* 1. Left Section: Primary Tool Palette */}
       <div className="flex items-center space-x-1">
         <button
@@ -102,6 +164,30 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
           <span>✋</span>
           <span className="hidden sm:inline">Pan</span>
         </button>
+
+        {(onUndo || onRedo) && (
+          <>
+            <div className="h-5 w-px bg-gray-200 mx-1" />
+            <button
+              type="button"
+              disabled={!canUndo}
+              onClick={onUndo}
+              title="Undo (Ctrl+Z)"
+              className="p-2 rounded-lg text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onClick={onRedo}
+              title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
+              className="p-2 rounded-lg text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none"
+            >
+              ↷
+            </button>
+          </>
+        )}
 
         <div className="h-5 w-px bg-gray-200 mx-1" />
 
@@ -185,34 +271,154 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
 
         <button
           type="button"
-          onClick={() => onSelectTool('sticker')}
-          title="Add Sticker"
-          className={`p-2 rounded-lg text-sm transition-colors ${
-            activeTool === 'sticker'
+          onClick={() => onSelectTool('draw')}
+          title="Freehand Draw / Pen (P)"
+          className={`px-2.5 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 ${
+            activeTool === 'draw'
               ? 'bg-blue-600 text-white shadow-sm'
               : 'text-gray-700 hover:bg-gray-100'
           }`}
         >
-          ⭐
+          <span>✏️</span>
+          <span className="hidden lg:inline text-xs">Draw</span>
+        </button>
+
+        <div className="h-5 w-px bg-gray-200 mx-1" />
+
+        {/* Phase 11: Media Upload & Library Buttons */}
+        {onOpenAssetLibrary && (
+          <button
+            type="button"
+            onClick={onOpenAssetLibrary}
+            title="Browse & reuse your uploaded images, stickers, GIFs, and backgrounds"
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 flex items-center gap-1.5"
+          >
+            <span>📁</span>
+            <span className="hidden md:inline">My Assets</span>
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={isUploading}
+          onClick={() => imageInputRef.current?.click()}
+          title="Upload and insert Image or Animated GIF (JPEG, PNG, WebP, GIF)"
+          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 border border-gray-200 flex items-center gap-1.5 disabled:opacity-50"
+        >
+          <span>🖼️</span>
+          <span className="hidden md:inline">Upload Image / GIF</span>
         </button>
 
         <button
           type="button"
-          onClick={() => onSelectTool('image')}
-          title="Add Image"
-          className={`p-2 rounded-lg text-sm transition-colors ${
-            activeTool === 'image'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-gray-700 hover:bg-gray-100'
-          }`}
+          disabled={isUploading}
+          onClick={() => stickerInputRef.current?.click()}
+          title="Upload Sticker (PNG, WebP, GIF)"
+          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 border border-gray-200 flex items-center gap-1.5 disabled:opacity-50"
         >
-          🖼️
+          <span>⭐</span>
+          <span className="hidden md:inline">Upload Sticker</span>
         </button>
+
+        {isUploading && (
+          <div className="flex items-center gap-1 text-xs text-blue-600 font-medium px-2 py-1 bg-blue-50 rounded-lg animate-pulse">
+            <svg
+              className="animate-spin h-3.5 w-3.5 text-blue-600"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8v8H4z"
+              />
+            </svg>
+            <span>Uploading...</span>
+          </div>
+        )}
       </div>
 
-      {/* 2. Middle Section: Selected Object Properties */}
+      {/* 2. Middle Section: Draw Tool Options or Selected Object Properties */}
+      {activeTool === 'draw' && !selectedObject && (
+        <div className="flex items-center space-x-2 bg-blue-50 px-3 py-1 rounded-lg border border-blue-200 text-xs">
+          <span className="font-semibold text-blue-800">Pen:</span>
+          <div className="flex items-center space-x-1">
+            {PRESET_COLORS.filter((c) => c !== '#ffffff').map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => onSetDrawColor?.(color)}
+                className={`w-4 h-4 rounded-full border border-gray-300 ${
+                  drawColor === color ? 'ring-2 ring-blue-500 scale-110' : ''
+                }`}
+                style={{ backgroundColor: color }}
+              />
+            ))}
+          </div>
+          <div className="h-4 w-px bg-blue-200 mx-1" />
+          <select
+            value={drawStrokeWidth}
+            onChange={(e) => onSetDrawStrokeWidth?.(Number(e.target.value))}
+            className="bg-white border border-blue-200 rounded px-1.5 py-0.5 text-xs text-gray-700"
+          >
+            <option value={2}>Thin (2px)</option>
+            <option value={4}>Medium (4px)</option>
+            <option value={8}>Thick (8px)</option>
+            <option value={14}>Marker (14px)</option>
+          </select>
+        </div>
+      )}
+
       {selectedObject && (
         <div className="flex items-center space-x-2 bg-gray-50 px-3 py-1 rounded-lg border border-gray-200 text-xs">
+          {/* Freehand Stroke Color & Width */}
+          {selectedObject.type === 'draw' && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <span className="text-gray-500">Stroke:</span>
+                <div className="flex items-center space-x-1">
+                  {PRESET_COLORS.filter((c) => c !== '#ffffff').map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      onClick={() =>
+                        onUpdateObject(selectedObject.id, { stroke: color })
+                      }
+                      className={`w-4 h-4 rounded-full border border-gray-300 ${
+                        (selectedObject as DrawCanvasObject).stroke === color
+                          ? 'ring-2 ring-blue-500 scale-110'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: color }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <select
+                value={(selectedObject as DrawCanvasObject).strokeWidth || 4}
+                onChange={(e) =>
+                  onUpdateObject(selectedObject.id, {
+                    strokeWidth: Number(e.target.value),
+                  })
+                }
+                className="bg-white border border-gray-300 rounded px-1.5 py-0.5 text-xs text-gray-700"
+              >
+                <option value={2}>2px</option>
+                <option value={4}>4px</option>
+                <option value={8}>8px</option>
+                <option value={14}>14px</option>
+              </select>
+            </>
+          )}
+
           {/* Fill Color */}
           {selectedObject.type === 'shape' && (
             <div className="flex items-center gap-1.5">
@@ -261,29 +467,29 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 ml-2">
+              <div className="h-4 w-px bg-gray-300 mx-1" />
+
+              <div className="flex items-center gap-1">
                 <span className="text-gray-500">Size:</span>
                 <select
                   value={(selectedObject as TextCanvasObject).fontSize || 20}
                   onChange={(e) =>
                     onUpdateObject(selectedObject.id, {
-                      fontSize: parseInt(e.target.value, 10),
+                      fontSize: Number(e.target.value),
                     })
                   }
-                  className="bg-white border border-gray-300 rounded px-1.5 py-0.5 text-xs"
+                  className="bg-white border border-gray-300 rounded px-1.5 py-0.5 text-xs text-gray-700"
                 >
-                  <option value={14}>14</option>
-                  <option value={18}>18</option>
-                  <option value={22}>22</option>
-                  <option value={28}>28</option>
-                  <option value={36}>36</option>
-                  <option value={48}>48</option>
+                  <option value={14}>Small (14px)</option>
+                  <option value={20}>Medium (20px)</option>
+                  <option value={28}>Large (28px)</option>
+                  <option value={40}>Extra Large (40px)</option>
                 </select>
               </div>
             </>
           )}
 
-          {/* Layer Ordering Buttons */}
+          {/* Layer Ordering Controls */}
           <div className="h-4 w-px bg-gray-300 mx-1" />
           <button
             type="button"
@@ -379,6 +585,28 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
             ))}
           </select>
         </div>
+
+        {/* Custom Background Image Button */}
+        <button
+          type="button"
+          disabled={isUploading}
+          onClick={() => bgInputRef.current?.click()}
+          title="Upload Custom Background Image"
+          className="px-2 py-1 rounded text-xs font-medium border bg-white border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        >
+          🖼️ Bg Image
+        </button>
+
+        {settings.backgroundImageAssetId && (
+          <button
+            type="button"
+            onClick={() => onSetSettings({ backgroundImageAssetId: undefined })}
+            title="Clear Custom Background Image"
+            className="px-1.5 py-1 rounded text-xs font-bold text-red-500 hover:bg-red-50 border border-red-200"
+          >
+            ✕
+          </button>
+        )}
 
         {/* Grid Toggle */}
         <button

@@ -46,11 +46,14 @@ export const TextNode: React.FC<TextNodeProps> = ({
       width={object.width}
       rotation={object.rotation || 0}
       opacity={object.opacity ?? 1}
+      padding={4}
       draggable
-      onClick={(e) => {
+      onMouseDown={(e) => {
+        e.cancelBubble = true;
         onSelect(object.id, e.evt.shiftKey);
       }}
-      onTap={(e) => {
+      onTouchStart={(e) => {
+        e.cancelBubble = true;
         onSelect(object.id, Boolean((e.evt as unknown as MouseEvent).shiftKey));
       }}
       onDblClick={handleDoubleClick}

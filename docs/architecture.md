@@ -231,3 +231,45 @@ This document summarizes the system architecture and component boundaries establ
      - Node primitives: `TextNode` (text with inline editing), `ShapeNode` (rectangles, circles, stars, lines, arrows), and `MediaNode` (stickers, images).
      - `CanvasToolbar`: Tool switcher (Select, Pan, Shapes, Text, Media), color/stroke/font controls, layer ordering, and zoom reset.
 
+12. **Phase 11 (Frontend R2 Upload and GIF/Sticker Rendering)**
+   - **Client-Side File Validation & Direct Upload Pipeline (`apps/web/src/api/assets.ts`)**:
+     - Validates client-side MIME types (JPEG, PNG, WebP, GIF) and payload size limits (10MB for standard images, 15MB for GIFs). Rejects SVG files client-side for security while backend remains authoritative.
+     - Direct presigned PUT upload to Cloudflare R2 / S3 storage (`uploadFileToPresignedUrl`).
+     - Complete upload verification (`POST /api/assets/{id}/complete`) recording dimensions and transitioning status to ready.
+     - Board asset association (`POST /api/boards/{id}/assets`) enforcing permissions.
+     - High-level `uploadAndAttachAsset` pipeline orchestrating validation, dimensions measurement, intent, storage PUT, completion, and board association.
+   - **Asset URL Resolution & In-Memory Cache (`apps/web/src/canvas/assetResolver.ts`)**:
+     - Decouples transient signed download URLs from persistent document state (canvas objects store only stable asset UUIDs).
+     - Resolves download URLs via `resolveAssetUrl`, caching results with a 10-minute TTL to minimize API overhead and deduping in-flight fetches.
+     - Resolves synthetic placeholder IDs (`sticker-placeholder`, `image-placeholder`) with inline vector data URIs.
+   - **Animated GIF Frame Decoding & Playback Engine (`apps/web/src/canvas/gifDecoder.ts`)**:
+     - Supports WebCodecs `ImageDecoder` for hardware-accelerated frame decoding in modern browsers.
+     - Fallback binary parser decoding GIF87a/GIF89a logical screen descriptors, graphic control extensions (frame delays in centiseconds converted to ms), and frame bitmaps.
+     - `GifPlayer` playback controller driving frame transition timers according to native frame delays, looping seamlessly, and notifying frame listeners.
+   - **Konva Media Node Rendering & Drag-and-Drop UX (`apps/web/src/canvas/components/`)**:
+     - `MediaNode`: Displays loaded static images, stickers, and animated GIFs (updating Konva image on frame change). Renders loading skeletons and error placeholders with retry indicators.
+     - `CanvasRenderer`: Custom background image rendering via `settings.backgroundImageAssetId`. Drag & drop event handling with coordinate conversion from viewport screen space to world canvas space (`onDropFiles`), including visual drop target overlay.
+     - `CanvasToolbar`: File upload pickers for images, stickers, and custom background images with upload progress spinners.
+     - Non-destructive failure guarantee: If an asset upload fails at any stage, no broken object is added to the canvas document state.
+
+13. **Phase 12 (Frontend Yjs Document Adapter)**
+   - **Canonical Yjs Document Contract (`apps/web/src/canvas/yjsDoc.ts`)**:
+     - Mirrors `apps/collaboration/src/schema.ts` with `meta` (`Y.Map`), `objects` (`Y.Map<string, Y.Map>` for property-level CRDT merging), `settings` (`Y.Map`), and `layers` (`Y.Array<string>`).
+     - Canvas-to-Yjs commands (`addCanvasObject`, `updateCanvasObject`, `updateCanvasObjects`, `removeCanvasObjects`, `reorderLayerInDoc`, `setBoardSettings`, `resetBoardDoc`) execute inside `doc.transact(..., LOCAL_ORIGIN)`.
+     - Snapshot selectors (`extractObjectsSnapshot`, `extractSettingsSnapshot`, `extractLayersSnapshot`, `getBoardSnapshot`) project Y.Doc state to plain React objects.
+   - **Reactive Yjs Hook & Transient UI Separation (`apps/web/src/canvas/useCanvasState.ts`)**:
+     - Replaces the Phase 10 in-memory store with `Y.Doc` observers (`observeDeep` on `objects`, `observe` on `layers` and `settings`).
+     - Accepts an optional external `Y.Doc` so Phase 13 can bind a live Hocuspocus provider directly.
+     - Keeps `selectedIds`, `activeTool`, and `viewport` strictly in local React state outside `Y.Doc` while automatically pruning deleted object IDs from selection.
+   - **Local-Origin Undo/Redo (`Y.UndoManager`)**:
+     - Scoped strictly to `LOCAL_ORIGIN` (`createBoardUndoManager`), ensuring `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` and toolbar undo/redo buttons only undo/redo local edits and never revert remote collaborator transactions.
+
+14. **Phase 13 (Frontend Hocuspocus Connection and Live Sync)**
+   - **Authenticated WebSocket Collaboration Provider (`apps/web/src/canvas/collaborationProvider.ts`)**:
+     - Binds each board's `Y.Doc` to Hocuspocus room `board:{boardId}` (`getBoardDocumentName`) over `ws://` / `wss://` (`VITE_COLLABORATION_WS_URL` or host port `1234`).
+     - Manages short-lived JWT collaboration tokens issued by FastAPI `POST /api/boards/{boardId}/collaboration-token` with automatic caching, 60-second pre-expiry renewal buffer, and token invalidation on auth failures.
+     - Exposes clean `reconnect()` recovery that invalidates stale tokens and re-establishes the Hocuspocus WebSocket session to catch up on missed CRDT updates.
+   - **React Lifecycle & Canvas Integration (`apps/web/src/canvas/useCollaboration.ts`, `WhiteboardCanvas.tsx`)**:
+     - Tracks connection lifecycle (`connecting`, `connected`, `synced`, `disconnected`, `error`), `isSynced`, `role`, and `isReadOnly` (`role === 'viewer'`).
+     - Renders live sync status badges, a `View Only` indicator for viewers, and `Reconnect` / `Retry Connection` controls in the board header.
+

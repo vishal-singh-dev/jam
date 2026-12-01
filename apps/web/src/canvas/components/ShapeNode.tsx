@@ -24,8 +24,14 @@ export const ShapeNode: React.FC<ShapeNodeProps> = ({
 }) => {
   const groupRef = useRef<Konva.Group>(null);
 
-  const handleClick = (e: Konva.KonvaEventObject<MouseEvent>) => {
+  const handleMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    e.cancelBubble = true;
     onSelect(object.id, e.evt.shiftKey);
+  };
+
+  const handleTouchStart = (e: Konva.KonvaEventObject<TouchEvent>) => {
+    e.cancelBubble = true;
+    onSelect(object.id, Boolean((e.evt as unknown as MouseEvent).shiftKey));
   };
 
   const handleDragEnd = (e: Konva.KonvaEventObject<DragEvent>) => {
@@ -95,6 +101,7 @@ export const ShapeNode: React.FC<ShapeNodeProps> = ({
             fill={object.stroke || object.fill}
             stroke={object.stroke || object.fill}
             strokeWidth={object.strokeWidth || 3}
+            hitStrokeWidth={16}
             opacity={object.opacity ?? 1}
           />
         );
@@ -105,6 +112,7 @@ export const ShapeNode: React.FC<ShapeNodeProps> = ({
             points={[0, 0, object.width, object.height]}
             stroke={object.stroke || object.fill}
             strokeWidth={object.strokeWidth || 3}
+            hitStrokeWidth={16}
             opacity={object.opacity ?? 1}
           />
         );
@@ -136,8 +144,8 @@ export const ShapeNode: React.FC<ShapeNodeProps> = ({
       height={object.height}
       rotation={object.rotation || 0}
       draggable
-      onClick={handleClick}
-      onTap={(e) => onSelect(object.id, Boolean((e.evt as unknown as MouseEvent).shiftKey))}
+      onMouseDown={handleMouseDown}
+      onTouchStart={handleTouchStart}
       onDragEnd={handleDragEnd}
       onTransformEnd={handleTransformEnd}
     >

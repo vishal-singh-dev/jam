@@ -272,6 +272,35 @@ describe('Frontend Auth and Board APIs (Phase 9)', () => {
       );
     });
 
+    it('getBoardMembers unwraps BoardMemberListResponse items array', async () => {
+      setAccessToken('tok');
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          items: [
+            {
+              id: 'm1',
+              board_id: 'b123',
+              user_id: 'u1',
+              role: 'owner',
+              display_name: 'Owner User',
+              created_at: '',
+            },
+          ],
+          total: 1,
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
+      const members = await boardsApi.getBoardMembers('b123');
+
+      expect(Array.isArray(members)).toBe(true);
+      expect(members).toHaveLength(1);
+      expect(members[0].role).toBe('owner');
+    });
+
     it('getCollaborationToken sends POST /api/boards/{id}/collaboration-token', async () => {
       setAccessToken('tok');
       const mockFetch = vi.fn().mockResolvedValue({
@@ -279,19 +308,18 @@ describe('Frontend Auth and Board APIs (Phase 9)', () => {
         status: 200,
         headers: new Headers({ 'content-type': 'application/json' }),
         json: async () => ({
-          collaboration_token: 'collab-token-jwt',
-          token_type: 'bearer',
+          token: 'collab-token-jwt',
+          token_type: 'Bearer',
           expires_in: 3600,
           board_id: 'b123',
           role: 'editor',
-          user_id: 'u123',
         }),
       });
       vi.stubGlobal('fetch', mockFetch);
 
       const res = await boardsApi.getCollaborationToken('b123');
 
-      expect(res.collaboration_token).toBe('collab-token-jwt');
+      expect(res.token).toBe('collab-token-jwt');
       expect(res.role).toBe('editor');
       expect(mockFetch).toHaveBeenCalledWith(
         '/api/boards/b123/collaboration-token',

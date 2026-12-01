@@ -7,6 +7,7 @@ import {
   Board,
   BoardListResponse,
   BoardMember,
+  BoardMemberListResponse,
   CollaborationTokenResponse,
 } from './types';
 
@@ -43,9 +44,13 @@ export async function deleteBoard(boardId: string): Promise<void> {
 }
 
 export async function getBoardMembers(boardId: string): Promise<BoardMember[]> {
-  return apiClient<BoardMember[]>(`/api/boards/${boardId}/members`, {
-    method: 'GET',
-  });
+  const res = await apiClient<BoardMemberListResponse | BoardMember[]>(
+    `/api/boards/${boardId}/members`,
+    {
+      method: 'GET',
+    }
+  );
+  return Array.isArray(res) ? res : res.items || [];
 }
 
 export async function getCollaborationToken(boardId: string): Promise<CollaborationTokenResponse> {

@@ -5,11 +5,12 @@
  * state adapter is 1:1 replaceable by Yjs synchronization in Phase 12.
  */
 
-export type CanvasObjectType = 'text' | 'shape' | 'sticker' | 'image';
+export type CanvasObjectType = 'text' | 'shape' | 'sticker' | 'image' | 'draw';
 
 export type CanvasTool =
   | 'select'
   | 'pan'
+  | 'draw'
   | 'text'
   | 'rectangle'
   | 'circle'
@@ -67,11 +68,20 @@ export interface ImageCanvasObject extends BaseCanvasObject {
   isAnimated?: boolean;
 }
 
+export interface DrawCanvasObject extends BaseCanvasObject {
+  type: 'draw';
+  points: number[];
+  stroke: string;
+  strokeWidth: number;
+  tension?: number;
+}
+
 export type CanvasObject =
   | TextCanvasObject
   | ShapeCanvasObject
   | StickerCanvasObject
-  | ImageCanvasObject;
+  | ImageCanvasObject
+  | DrawCanvasObject;
 
 export interface CanvasSettings {
   backgroundColor: string;

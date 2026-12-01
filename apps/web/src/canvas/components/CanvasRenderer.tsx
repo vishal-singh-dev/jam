@@ -1,5 +1,12 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { Stage, Layer, Rect as KonvaRect, Line as KonvaLine, Transformer } from 'react-konva';
+import {
+  Stage,
+  Layer,
+  Rect as KonvaRect,
+  Line as KonvaLine,
+  Image as KonvaImage,
+  Transformer,
+} from 'react-konva';
 import Konva from 'konva';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -12,6 +19,7 @@ import {
   ShapeCanvasObject,
   StickerCanvasObject,
   ImageCanvasObject,
+  DrawCanvasObject,
   ViewportState,
 } from '../types';
 import {
@@ -20,9 +28,11 @@ import {
   normalizeRect,
   rectsIntersect,
 } from '../coordinates';
+import { resolveAssetUrl } from '../assetResolver';
 import { TextNode } from './TextNode';
 import { ShapeNode } from './ShapeNode';
 import { MediaNode } from './MediaNode';
+import { DrawNode } from './DrawNode';
 
 export interface CanvasRendererProps {
   objects: Record<string, CanvasObject>;
@@ -31,13 +41,16 @@ export interface CanvasRendererProps {
   viewport: ViewportState;
   selectedIds: string[];
   activeTool: CanvasTool;
+  drawColor?: string;
+  drawStrokeWidth?: number;
   onUpdateObject: (id: string, patch: Partial<CanvasObject>) => void;
-  onAddObject: (obj: CanvasObject) => void;
+  onAddObject: (obj: CanvasObject, autoSelect?: boolean) => void;
   onSelectObjects: (ids: string[]) => void;
   onToggleSelectObject: (id: string) => void;
   onClearSelection: () => void;
   onSetViewport: (patch: Partial<ViewportState>) => void;
   onSetActiveTool: (tool: CanvasTool) => void;
+  onDropFiles?: (files: FileList | File[], worldPos: Point) => void;
 }
 
 export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
@@ -47,6 +60,8 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
   viewport,
   selectedIds,
   activeTool,
+  drawColor = '#111827',
+  drawStrokeWidth = 4,
   onUpdateObject,
   onAddObject,
   onSelectObjects,
@@ -54,6 +69,7 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
   onClearSelection,
   onSetViewport,
   onSetActiveTool,
+  onDropFiles,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
@@ -61,11 +77,19 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
 
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
   const [isSpacePressed, setIsSpacePressed] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  // Background Image State
+  const [backgroundImage, setBackgroundImage] = useState<HTMLImageElement | null>(null);
 
   // Marquee selection state
   const [isMarqueeSelecting, setIsMarqueeSelecting] = useState(false);
   const [marqueeStart, setMarqueeStart] = useState<Point | null>(null);
   const [marqueeCurrent, setMarqueeCurrent] = useState<Point | null>(null);
+
+  // Freehand drawing stroke state (world coordinates)
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [drawingPoints, setDrawingPoints] = useState<number[]>([]);
 
   // Resize listener for responsive canvas
   useEffect(() => {
@@ -83,10 +107,40 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
+  // Load custom background image if asset ID is configured
+  useEffect(() => {
+    if (!settings.backgroundImageAssetId) {
+      setBackgroundImage(null);
+      return;
+    }
+
+    let isMounted = true;
+    resolveAssetUrl(settings.backgroundImageAssetId).then((url) => {
+      if (!isMounted || !url) return;
+      if (typeof window !== 'undefined' && typeof window.Image !== 'undefined') {
+        const img = new window.Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          if (isMounted) setBackgroundImage(img);
+        };
+        img.src = url;
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [settings.backgroundImageAssetId]);
+
   // Keyboard shortcut listener (Spacebar for temporary pan)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isSpacePressed && (e.target as HTMLElement).tagName !== 'INPUT' && (e.target as HTMLElement).tagName !== 'TEXTAREA') {
+      if (
+        e.code === 'Space' &&
+        !isSpacePressed &&
+        (e.target as HTMLElement).tagName !== 'INPUT' &&
+        (e.target as HTMLElement).tagName !== 'TEXTAREA'
+      ) {
         setIsSpacePressed(true);
       }
     };
@@ -119,9 +173,9 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
 
     transformerRef.current.nodes(selectedNodes);
     transformerRef.current.getLayer()?.batchDraw();
-  }, [selectedIds, objects, layers]);
+  }, [selectedIds, objects]);
 
-  // Wheel zoom handler
+  // Focal-point cursor zoom with mouse wheel
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
     const stage = stageRef.current;
@@ -130,43 +184,68 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
 
-    // Determine zoom factor: negative deltaY means zoom in
-    const zoomFactor = e.evt.deltaY < 0 ? 1.08 : 0.92;
-    const newViewport = calculateZoomAtPoint(viewport, pointer, zoomFactor);
-    onSetViewport(newViewport);
+    // Delta normalization
+    const zoomFactor = e.evt.deltaY < 0 ? 1.1 : 1 / 1.1;
+    const nextViewport = calculateZoomAtPoint(
+      viewport,
+      { x: pointer.x, y: pointer.y },
+      zoomFactor
+    );
+    onSetViewport(nextViewport);
   };
 
-  // Stage pointer down handler (for pan, click-to-create, or marquee selection)
+  // Stage Drag Handlers (Viewport Pan)
+  const isPanningActive = activeTool === 'pan' || isSpacePressed;
+
+  const handleStageDragEnd = (e: Konva.KonvaEventObject<DragEvent>) => {
+    if (e.target === stageRef.current) {
+      onSetViewport({
+        x: Math.round(e.target.x()),
+        y: Math.round(e.target.y()),
+      });
+    }
+  };
+
+  // Stage pointer click: Object Creation & Deselect
   const handleStagePointerDown = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
     const stage = stageRef.current;
     if (!stage) return;
 
-    const clickedOnStage = e.target === stage || e.target.hasName('canvas-bg');
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
 
-    // 1. Pan mode or Space key or Middle click: Stage handles dragging
-    if (activeTool === 'pan' || isSpacePressed || (e.evt as MouseEvent).button === 1) {
+    const clickedOnStage =
+      e.target === stage || e.target.name() === 'canvas-bg' || e.target.name() === 'background-layer';
+
+    // 1. If currently panning, don't create or marquee select
+    if (isPanningActive) return;
+
+    // 1b. Freehand drawing mode: start a new stroke anywhere on the canvas
+    if (activeTool === 'draw') {
+      const worldPos = screenToCanvas({ x: pointer.x, y: pointer.y }, viewport);
+      setIsDrawing(true);
+      setDrawingPoints([worldPos.x, worldPos.y, worldPos.x, worldPos.y]);
       return;
     }
 
-    // 2. Click to create new object
-    if (activeTool !== 'select') {
-      const worldPos = screenToCanvas(pointer, viewport);
+    // 2. Object Creation via Click
+    if (clickedOnStage && activeTool !== 'select') {
+      const worldPos = screenToCanvas({ x: pointer.x, y: pointer.y }, viewport);
 
       if (activeTool === 'text') {
         const newText: TextCanvasObject = {
           id: uuidv4(),
           type: 'text',
+          content: 'Click or double click to edit',
           x: Math.round(worldPos.x),
           y: Math.round(worldPos.y),
-          width: 200,
-          height: 40,
+          width: 220,
+          height: 48,
           rotation: 0,
-          content: 'New Text',
-          fontSize: 22,
-          fontFamily: 'Inter',
+          fontFamily: 'Inter, sans-serif',
+          fontSize: 20,
           fill: '#111827',
+          textAlign: 'left',
         };
         onAddObject(newText);
       } else if (
@@ -235,34 +314,94 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
   };
 
   const handleStagePointerMove = (_e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
-    if (!isMarqueeSelecting) return;
     const stage = stageRef.current;
     if (!stage) return;
     const pointer = stage.getPointerPosition();
-    if (pointer) {
-      setMarqueeCurrent(pointer);
+    if (!pointer) return;
+
+    if (isDrawing) {
+      const worldPos = screenToCanvas({ x: pointer.x, y: pointer.y }, viewport);
+      setDrawingPoints((prev) => {
+        if (prev.length >= 2) {
+          const lastX = prev[prev.length - 2];
+          const lastY = prev[prev.length - 1];
+          const dx = worldPos.x - lastX;
+          const dy = worldPos.y - lastY;
+          if (dx * dx + dy * dy < 4) return prev;
+        }
+        return [...prev, worldPos.x, worldPos.y];
+      });
+      return;
     }
+
+    if (!isMarqueeSelecting) return;
+    setMarqueeCurrent(pointer);
   };
 
   const handleStagePointerUp = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+    if (isDrawing) {
+      setIsDrawing(false);
+      if (drawingPoints.length >= 2) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (let i = 0; i < drawingPoints.length; i += 2) {
+          const px = drawingPoints[i];
+          const py = drawingPoints[i + 1];
+          if (px < minX) minX = px;
+          if (py < minY) minY = py;
+          if (px > maxX) maxX = px;
+          if (py > maxY) maxY = py;
+        }
+
+        const relativePoints = drawingPoints.map((coord, idx) =>
+          idx % 2 === 0 ? Math.round((coord - minX) * 10) / 10 : Math.round((coord - minY) * 10) / 10
+        );
+
+        const newDraw: DrawCanvasObject = {
+          id: uuidv4(),
+          type: 'draw',
+          x: Math.round(minX),
+          y: Math.round(minY),
+          width: Math.max(8, Math.round(maxX - minX)),
+          height: Math.max(8, Math.round(maxY - minY)),
+          rotation: 0,
+          points: relativePoints,
+          stroke: drawColor,
+          strokeWidth: drawStrokeWidth,
+          tension: 0.4,
+        };
+        onAddObject(newDraw, false);
+      }
+      setDrawingPoints([]);
+      return;
+    }
+
     if (isMarqueeSelecting && marqueeStart && marqueeCurrent) {
       setIsMarqueeSelecting(false);
 
-      // Compute marquee rect in screen coords, then convert to world coords
-      const screenRect = normalizeRect(marqueeStart, marqueeCurrent);
+      const screenMarquee = normalizeRect(marqueeStart, marqueeCurrent);
 
-      // Only perform multi-select if dragged beyond tiny click threshold
-      if (screenRect.width > 5 || screenRect.height > 5) {
-        const topLeft = screenToCanvas({ x: screenRect.x, y: screenRect.y }, viewport);
-        const bottomRight = screenToCanvas(
-          { x: screenRect.x + screenRect.width, y: screenRect.y + screenRect.height },
+      // Only perform multi-select if the user dragged more than 5px
+      if (screenMarquee.width > 5 || screenMarquee.height > 5) {
+        const topLeftCanvas = screenToCanvas(
+          { x: screenMarquee.x, y: screenMarquee.y },
           viewport
         );
-        const worldRect: Rect = {
-          x: topLeft.x,
-          y: topLeft.y,
-          width: bottomRight.x - topLeft.x,
-          height: bottomRight.y - topLeft.y,
+        const bottomRightCanvas = screenToCanvas(
+          {
+            x: screenMarquee.x + screenMarquee.width,
+            y: screenMarquee.y + screenMarquee.height,
+          },
+          viewport
+        );
+        const canvasMarqueeRect: Rect = {
+          x: topLeftCanvas.x,
+          y: topLeftCanvas.y,
+          width: bottomRightCanvas.x - topLeftCanvas.x,
+          height: bottomRightCanvas.y - topLeftCanvas.y,
         };
 
         const matchingIds: string[] = [];
@@ -273,15 +412,15 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
             width: obj.width,
             height: obj.height,
           };
-          if (rectsIntersect(worldRect, objRect)) {
+          if (rectsIntersect(canvasMarqueeRect, objRect)) {
             matchingIds.push(id);
           }
         }
 
         const isShift = (e.evt as MouseEvent).shiftKey;
         if (isShift) {
-          const union = Array.from(new Set([...selectedIds, ...matchingIds]));
-          onSelectObjects(union);
+          const combined = Array.from(new Set([...selectedIds, ...matchingIds]));
+          onSelectObjects(combined);
         } else {
           onSelectObjects(matchingIds);
         }
@@ -292,37 +431,33 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
     }
   };
 
-  const handleStageDragEnd = (e: Konva.KonvaEventObject<DragEvent>) => {
-    // When the whole stage is dragged for panning
-    if (e.target === stageRef.current) {
-      onSetViewport({
-        x: Math.round(e.target.x()),
-        y: Math.round(e.target.y()),
-      });
-    }
-  };
-
+  // Node selection handlers
   const handleObjectSelect = useCallback(
     (id: string, isShift: boolean) => {
+      if (activeTool !== 'select') return;
       if (isShift) {
         onToggleSelectObject(id);
       } else {
-        onSelectObjects([id]);
+        if (selectedIds.length !== 1 || selectedIds[0] !== id) {
+          onSelectObjects([id]);
+        }
       }
     },
-    [onToggleSelectObject, onSelectObjects]
+    [activeTool, selectedIds, onToggleSelectObject, onSelectObjects]
   );
 
-  // Render grid lines across visible area
+  // Compute grid lines in screen space
   const renderGridLines = () => {
     if (!settings.gridEnabled) return null;
 
-    const gridSize = (settings.gridSize || 25) * viewport.scale;
-    if (gridSize < 8) return null; // Too dense to render legibly
+    const gridSize = settings.gridSize * viewport.scale;
+    if (gridSize < 12) return null;
 
-    const lines = [];
-    const offsetX = viewport.x % gridSize;
-    const offsetY = viewport.y % gridSize;
+    const offsetX = (viewport.x % gridSize + gridSize) % gridSize;
+    const offsetY = (viewport.y % gridSize + gridSize) % gridSize;
+
+    const lines: React.ReactNode[] = [];
+    const color = '#e5e7eb';
 
     // Vertical lines
     for (let x = offsetX; x < dimensions.width; x += gridSize) {
@@ -330,8 +465,9 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
         <KonvaLine
           key={`v-${x}`}
           points={[x, 0, x, dimensions.height]}
-          stroke="#f1f5f9"
+          stroke={color}
           strokeWidth={1}
+          opacity={0.65}
           listening={false}
         />
       );
@@ -343,8 +479,9 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
         <KonvaLine
           key={`h-${y}`}
           points={[0, y, dimensions.width, y]}
-          stroke="#f1f5f9"
+          stroke={color}
           strokeWidth={1}
+          opacity={0.65}
           listening={false}
         />
       );
@@ -353,23 +490,53 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
     return lines;
   };
 
+  // Screen-space marquee overlay
   const marqueeRect =
     isMarqueeSelecting && marqueeStart && marqueeCurrent
       ? normalizeRect(marqueeStart, marqueeCurrent)
       : null;
 
-  const isStageDraggable = activeTool === 'pan' || isSpacePressed;
+  // Drag and Drop files onto Canvas
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0 && onDropFiles) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const dropX = rect ? e.clientX - rect.left : e.clientX;
+      const dropY = rect ? e.clientY - rect.top : e.clientY;
+      const worldPos = screenToCanvas({ x: dropX, y: dropY }, viewport);
+      onDropFiles(e.dataTransfer.files, worldPos);
+    }
+  };
 
   return (
     <div
       ref={containerRef}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       className={`relative w-full h-full overflow-hidden select-none ${
-        activeTool === 'pan' || isSpacePressed
+        isPanningActive
           ? 'cursor-grab active:cursor-grabbing'
-          : activeTool !== 'select'
-          ? 'cursor-crosshair'
-          : 'cursor-default'
+          : activeTool === 'select'
+          ? 'cursor-default'
+          : 'cursor-crosshair'
       }`}
+      style={{ backgroundColor: settings.backgroundColor || '#ffffff' }}
     >
       <Stage
         ref={stageRef}
@@ -379,29 +546,32 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
         y={viewport.y}
         scaleX={viewport.scale}
         scaleY={viewport.scale}
-        draggable={isStageDraggable}
+        draggable={isPanningActive}
         onWheel={handleWheel}
-        onPointerDown={handleStagePointerDown}
-        onPointerMove={handleStagePointerMove}
-        onPointerUp={handleStagePointerUp}
         onDragEnd={handleStageDragEnd}
+        onMouseDown={handleStagePointerDown}
+        onMouseMove={handleStagePointerMove}
+        onMouseUp={handleStagePointerUp}
+        onTouchStart={handleStagePointerDown}
+        onTouchMove={handleStagePointerMove}
+        onTouchEnd={handleStagePointerUp}
       >
-        {/* Layer 1: Background & Grid */}
-        <Layer listening={false}>
-          {/* Static background color */}
-          <KonvaRect
-            x={-viewport.x / viewport.scale}
-            y={-viewport.y / viewport.scale}
-            width={dimensions.width / viewport.scale}
-            height={dimensions.height / viewport.scale}
-            fill={settings.backgroundColor || '#ffffff'}
-          />
-        </Layer>
+        {/* Layer 1: Optional Custom Background Image */}
+        {backgroundImage && (
+          <Layer listening={false}>
+            <KonvaImage
+              image={backgroundImage}
+              x={0}
+              y={0}
+              width={settings.width || 1920}
+              height={settings.height || 1080}
+              opacity={0.85}
+            />
+          </Layer>
+        )}
 
         {/* Screen-space Grid Layer */}
-        <Layer listening={false}>
-          {renderGridLines()}
-        </Layer>
+        <Layer listening={false}>{renderGridLines()}</Layer>
 
         {/* Layer 2: Canvas Objects */}
         <Layer>
@@ -453,16 +623,38 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
                     onChange={onUpdateObject}
                   />
                 );
+              case 'draw':
+                return (
+                  <DrawNode
+                    key={obj.id}
+                    object={obj as DrawCanvasObject}
+                    isSelected={isSelected}
+                    onSelect={handleObjectSelect}
+                    onChange={onUpdateObject}
+                  />
+                );
               default:
                 return null;
             }
           })}
 
+          {/* In-progress Freehand Stroke Preview */}
+          {isDrawing && drawingPoints.length >= 2 && (
+            <KonvaLine
+              points={drawingPoints}
+              stroke={drawColor}
+              strokeWidth={drawStrokeWidth}
+              tension={0.4}
+              lineCap="round"
+              lineJoin="round"
+              listening={false}
+            />
+          )}
+
           {/* Selection Transformer */}
           <Transformer
             ref={transformerRef}
             boundBoxFunc={(oldBox, newBox) => {
-              // Clamp min dimensions
               if (Math.abs(newBox.width) < 15 || Math.abs(newBox.height) < 15) {
                 return oldBox;
               }
@@ -501,6 +693,16 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
             height: marqueeRect.height,
           }}
         />
+      )}
+
+      {/* Drag & Drop Visual Target Overlay */}
+      {isDragOver && (
+        <div className="absolute inset-0 bg-blue-500/10 border-4 border-dashed border-blue-500/60 rounded-xl flex items-center justify-center pointer-events-none z-30 m-2">
+          <div className="bg-white/95 backdrop-blur-md px-6 py-4 rounded-2xl shadow-xl border border-blue-200 text-blue-700 font-semibold text-sm flex items-center gap-3">
+            <span className="text-2xl">📥</span>
+            <span>Drop image, sticker, or animated GIF to place on canvas</span>
+          </div>
+        </div>
       )}
     </div>
   );

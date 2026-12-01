@@ -12,7 +12,7 @@ import * as Y from 'yjs';
 
 export const SCHEMA_VERSION = 1;
 
-export type CanvasObjectType = 'text' | 'shape' | 'sticker' | 'image';
+export type CanvasObjectType = 'text' | 'shape' | 'sticker' | 'image' | 'draw';
 
 export interface BaseCanvasObject {
   id: string;
@@ -62,11 +62,20 @@ export interface ImageCanvasObject extends BaseCanvasObject {
   isAnimated?: boolean;
 }
 
+export interface DrawCanvasObject extends BaseCanvasObject {
+  type: 'draw';
+  points: number[];
+  stroke: string;
+  strokeWidth: number;
+  tension?: number;
+}
+
 export type CanvasObject =
   | TextCanvasObject
   | ShapeCanvasObject
   | StickerCanvasObject
-  | ImageCanvasObject;
+  | ImageCanvasObject
+  | DrawCanvasObject;
 
 export interface CanvasSettings {
   backgroundColor?: string;
